@@ -18,6 +18,7 @@ async function connectToMongoDB() {
     const database = client.db("assignment10_db");
     const recipeCollection = database.collection("recipes");
     const purchaseCollection = database.collection("purchases");
+    const userCollection = database.collection("user");
 
     console.log('You successfully connected to MongoDB!');
 
@@ -314,11 +315,13 @@ if (secretKey !== process.env.PURCHASE_SECRET_KEY) {
   });
 }
     const {
-      userId,
-      recipeId,
-      sessionId,
-      amount
-    } = req.body;
+  userId,
+  recipeId,
+  sessionId,
+  amount,
+  paymentStatus,
+  transactionId
+} = req.body;
 
     if (!userId || !recipeId || !sessionId) {
       return res.status(400).send({
@@ -339,12 +342,14 @@ if (secretKey !== process.env.PURCHASE_SECRET_KEY) {
     }
 
     const purchase = {
-      userId,
-      recipeId,
-      sessionId,
-      amount,
-      purchasedAt: new Date()
-    };
+  userId,
+  recipeId,
+  sessionId,
+  amount,
+  paymentStatus,
+  transactionId,
+  purchasedAt: new Date()
+};
 
     const result = await purchaseCollection.insertOne(purchase);
 
@@ -361,7 +366,110 @@ if (secretKey !== process.env.PURCHASE_SECRET_KEY) {
   }
 });
 
+// Admin Dashboard Overview Statistics
+app.get('/admin/overview', async (req, res) => {
+  try {
+    const secretKey = req.headers["x-admin-api-secret"];
+
+if (
+  !process.env.ADMIN_API_SECRET ||
+  secretKey !== process.env.ADMIN_API_SECRET
+) {
+  return res.status(401).send({
+    message: "Unauthorized request",
+  });
+}
+    const totalUsers = await userCollection.countDocuments();
+    const totalRecipes = await recipeCollection.countDocuments();
+
+    const totalPremiumMembers = await purchaseCollection.distinct("userId");
+
+    res.send({
+      totalUsers,
+      totalRecipes,
+      totalPremiumMembers: totalPremiumMembers.length,
+      totalReports: 0,
+    });
+  } catch (error) {
+    console.error("Admin overview error:", error);
+    res.status(500).send({
+      message: "Failed to load dashboard statistics"
+    });
+  }
+});
+
+// GET all transactions for Admin
+app.get('/admin/transactions', async (req, res) => {
+  try {
+    const secretKey = req.headers['x-admin-api-secret'];
+
+    if (
+      !process.env.ADMIN_API_SECRET ||
+      secretKey !== process.env.ADMIN_API_SECRET
+    ) {
+      return res.status(401).send({
+        message: 'Unauthorized request'
+      });
+    }
+
+    // Get all purchases
+    const purchases = await purchaseCollection
+      .find({})
+      .sort({ purchasedAt: -1 })
+      .toArray();
+
+    // Get unique user IDs
+    const userIds = [
+      ...new Set(purchases.map(purchase => purchase.userId))
+    ];
+
+    // Find users from user collection
+    const validUserIds = userIds
+      .filter(id => ObjectId.isValid(id))
+      .map(id => new ObjectId(id));
+
+    const users = await userCollection
+      .find({ _id: { $in: validUserIds } })
+      .toArray();
+
+    // Create user lookup map
+    const userMap = new Map(
+      users.map(user => [
+        user._id.toString(),
+        {
+          name: user.name || 'Unknown User',
+          email: user.email || 'No email'
+        }
+      ])
+    );
+
+    // Combine transaction and user information
+    const transactions = purchases.map(purchase => ({
+      _id: purchase._id,
+      user: userMap.get(purchase.userId) || {
+        name: 'Unknown User',
+        email: 'No email'
+      },
+      amount: purchase.amount,
+      date: purchase.purchasedAt,
+      paymentStatus: purchase.paymentStatus || 'Unknown',
+      transactionId: purchase.transactionId || 'N/A'
+    }));
+
+    res.send(transactions);
+
+  } catch (error) {
+    console.error('Admin transactions error:', error);
+
+    res.status(500).send({
+      message: 'Failed to fetch transactions'
+    });
+  }
+});
+
+
 // GET purchased recipes by user ID
+
 app.get('/users/:userId/purchased', async (req, res) => {
   try {
     const { userId } = req.params;
@@ -372,21 +480,45 @@ app.get('/users/:userId/purchased', async (req, res) => {
       });
     }
 
+    // Find all purchases of the user
     const purchases = await purchaseCollection
       .find({ userId })
       .sort({ purchasedAt: -1 })
       .toArray();
 
+    // Get valid recipe IDs
     const recipeIds = purchases
       .map(purchase => purchase.recipeId)
       .filter(id => ObjectId.isValid(id))
       .map(id => new ObjectId(id));
 
+    // Find purchased recipes
     const recipes = await recipeCollection
       .find({ _id: { $in: recipeIds } })
       .toArray();
 
-    res.send(recipes);
+    // Create a map for easy recipe lookup
+    const recipeMap = new Map(
+      recipes.map(recipe => [recipe._id.toString(), recipe])
+    );
+
+    // Combine recipe and purchase information
+    const purchasedRecipes = purchases
+      .map(purchase => {
+        const recipe = recipeMap.get(String(purchase.recipeId));
+
+        if (!recipe) return null;
+
+        return {
+  ...recipe,
+  purchaseId: purchase._id.toString(),
+  amount: purchase.amount,
+  purchasedAt: purchase.purchasedAt
+};
+      })
+      .filter(Boolean);
+
+    res.send(purchasedRecipes);
 
   } catch (error) {
     console.error(error);
@@ -395,6 +527,7 @@ app.get('/users/:userId/purchased', async (req, res) => {
     });
   }
 });
+
 
 
     // DELETE a recipe
