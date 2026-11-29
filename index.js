@@ -398,6 +398,96 @@ if (
   }
 });
 
+
+
+// GET all users for Admin
+app.get('/admin/users', async (req, res) => {
+  try {
+    const secretKey = req.headers['x-admin-api-secret'];
+
+    if (
+      !process.env.ADMIN_API_SECRET ||
+      secretKey !== process.env.ADMIN_API_SECRET
+    ) {
+      return res.status(401).send({
+        message: 'Unauthorized request'
+      });
+    }
+
+    const users = await userCollection
+      .find(
+        {},
+        {
+          projection: {
+            name: 1,
+            email: 1,
+            image: 1,
+            role: 1,
+            createdAt: 1,
+          }
+        }
+      )
+      .sort({ createdAt: -1 })
+      .toArray();
+
+    res.send(users);
+
+  } catch (error) {
+    console.error('Admin users error:', error);
+
+    res.status(500).send({
+      message: 'Failed to fetch users'
+    });
+  }
+});
+
+
+// Block a user
+app.patch('/admin/users/:id/block', async (req, res) => {
+  try {
+    const secretKey = req.headers['x-admin-api-secret'];
+
+    if (
+      !process.env.ADMIN_API_SECRET ||
+      secretKey !== process.env.ADMIN_API_SECRET
+    ) {
+      return res.status(401).send({
+        message: 'Unauthorized request'
+      });
+    }
+
+    const { id } = req.params;
+
+    if (!ObjectId.isValid(id)) {
+      return res.status(400).send({
+        message: 'Invalid user ID'
+      });
+    }
+
+    const result = await userCollection.updateOne(
+      { _id: new ObjectId(id), role: { $ne: 'admin' } },
+      { $set: { banned: true } }
+    );
+
+    if (result.matchedCount === 0) {
+      return res.status(404).send({
+        message: 'User not found or cannot be blocked'
+      });
+    }
+
+    res.send({
+      success: true,
+      message: 'User blocked successfully'
+    });
+  } catch (error) {
+    console.error('Block user error:', error);
+    res.status(500).send({
+      message: 'Failed to block user'
+    });
+  }
+});
+
+
 // GET all transactions for Admin
 app.get('/admin/transactions', async (req, res) => {
   try {
