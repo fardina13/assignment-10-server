@@ -488,6 +488,52 @@ app.patch('/admin/users/:id/block', async (req, res) => {
 });
 
 
+// Unblock a user
+app.patch('/admin/users/:id/unblock', async (req, res) => {
+  try {
+    const secretKey = req.headers['x-admin-api-secret'];
+
+    if (
+      !process.env.ADMIN_API_SECRET ||
+      secretKey !== process.env.ADMIN_API_SECRET
+    ) {
+      return res.status(401).send({
+        message: 'Unauthorized request'
+      });
+    }
+
+    const { id } = req.params;
+
+    if (!ObjectId.isValid(id)) {
+      return res.status(400).send({
+        message: 'Invalid user ID'
+      });
+    }
+
+    const result = await userCollection.updateOne(
+      { _id: new ObjectId(id), role: { $ne: 'admin' } },
+      { $set: { banned: false } }
+    );
+
+    if (result.matchedCount === 0) {
+      return res.status(404).send({
+        message: 'User not found or cannot be unblocked'
+      });
+    }
+
+    res.send({
+      success: true,
+      message: 'User unblocked successfully'
+    });
+  } catch (error) {
+    console.error('Unblock user error:', error);
+    res.status(500).send({
+      message: 'Failed to unblock user'
+    });
+  }
+});
+
+
 // GET all transactions for Admin
 app.get('/admin/transactions', async (req, res) => {
   try {
