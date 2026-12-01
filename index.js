@@ -400,6 +400,38 @@ if (
 
 
 
+    // GET all recipes for Admin
+    app.get('/admin/recipes', async (req, res) => {
+      try {
+        const secretKey = req.headers['x-admin-api-secret'];
+
+        if (
+          !process.env.ADMIN_API_SECRET ||
+          secretKey !== process.env.ADMIN_API_SECRET
+        ) {
+          return res.status(401).send({
+            message: 'Unauthorized request'
+          });
+        }
+
+        const recipes = await recipeCollection
+          .find({})
+          .sort({ _id: -1 })
+          .toArray();
+
+        res.send(recipes);
+
+      } catch (error) {
+        console.error('Admin recipes error:', error);
+
+        res.status(500).send({
+          message: 'Failed to fetch recipes'
+        });
+      }
+    });
+
+
+
 // GET all users for Admin
 app.get('/admin/users', async (req, res) => {
   try {
@@ -424,6 +456,7 @@ app.get('/admin/users', async (req, res) => {
             image: 1,
             role: 1,
             createdAt: 1,
+            banned: 1,
           }
         }
       )
