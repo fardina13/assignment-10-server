@@ -432,6 +432,60 @@ if (
 
 
 
+ // FEATURE / UNFEATURE RECIPE (Admin)
+app.patch('/admin/recipes/:id/feature', async (req, res) => {
+  try {
+    const secretKey = req.headers['x-admin-api-secret'];
+
+    if (
+      !process.env.ADMIN_API_SECRET ||
+      secretKey !== process.env.ADMIN_API_SECRET
+    ) {
+      return res.status(401).send({
+        message: 'Unauthorized request'
+      });
+    }
+
+    const { id } = req.params;
+    const { isFeatured } = req.body;
+
+    if (typeof isFeatured !== 'boolean') {
+      return res.status(400).send({
+        message: 'Invalid featured status'
+      });
+    }
+
+    const result = await recipeCollection.updateOne(
+      { _id: new ObjectId(id) },
+      {
+        $set: { isFeatured }
+      }
+    );
+
+    if (result.matchedCount === 0) {
+      return res.status(404).send({
+        message: 'Recipe not found'
+      });
+    }
+
+    res.send({
+      success: true,
+      message: isFeatured
+        ? 'Recipe featured successfully'
+        : 'Recipe unfeatured successfully'
+    });
+
+  } catch (error) {
+    console.error('Feature recipe error:', error);
+
+    res.status(500).send({
+      message: 'Failed to update recipe'
+    });
+  }
+});
+
+
+
 // GET all users for Admin
 app.get('/admin/users', async (req, res) => {
   try {
