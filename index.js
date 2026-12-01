@@ -100,6 +100,46 @@ app.get('/users/:userId/favorites', async (req, res) => {
 });
 
 
+
+// GET Featured Recipes
+app.get('/recipes/featured', async (req, res) => {
+  try {
+    const recipes = await recipeCollection
+      .find({ isFeatured: true })
+      .sort({ _id: -1 })
+      .limit(6)
+      .toArray();
+
+    res.send(recipes);
+  } catch (error) {
+    console.error('Featured recipes error:', error);
+    res.status(500).send({
+      message: 'Failed to fetch featured recipes'
+    });
+  }
+});
+
+
+// GET Most Popular Recipes
+app.get('/recipes/popular', async (req, res) => {
+  try {
+    const recipes = await recipeCollection
+      .find({})
+      .sort({ likesCount: -1, _id: -1 })
+      .limit(6)
+      .toArray();
+
+    res.send(recipes);
+  } catch (error) {
+    console.error('Popular recipes error:', error);
+    res.status(500).send({
+      message: 'Failed to fetch popular recipes'
+    });
+  }
+});
+
+
+
     // GET single recipe by ID
     app.get('/recipes/:id', async (req, res) => {
       try {
@@ -131,6 +171,10 @@ app.get('/users/:userId/favorites', async (req, res) => {
       }
     });
 
+
+
+
+    
 
     // POST a recipe
     
