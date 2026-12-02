@@ -19,6 +19,13 @@ async function connectToMongoDB() {
     const recipeCollection = database.collection("recipes");
     const purchaseCollection = database.collection("purchases");
     const userCollection = database.collection("user");
+    const reportCollection = database.collection("recipeReports");
+
+// Prevent duplicate reports from the same user
+await reportCollection.createIndex(
+  { recipeId: 1, reporterId: 1 },
+  { unique: true }
+);
 
     console.log('You successfully connected to MongoDB!');
 
@@ -348,6 +355,353 @@ app.get('/users/:userId/recipes', async (req, res) => {
 });
 
 
+// UPDATE a recipe (Recipe Owner)
+app.patch('/users/recipes/:id', async (req, res) => {
+  try {
+    const secretKey = req.headers['x-user-api-secret'];
+    const userId = req.headers['x-user-id'];
+
+    if (
+      !process.env.USER_API_SECRET ||
+      secretKey !== process.env.USER_API_SECRET
+    ) {
+      return res.status(401).send({
+        message: 'Unauthorized request'
+      });
+    }
+
+    if (!userId) {
+      return res.status(401).send({
+        message: 'User ID is required'
+      });
+    }
+
+    const { id } = req.params;
+
+    if (!ObjectId.isValid(id)) {
+      return res.status(400).send({
+        message: 'Invalid recipe ID'
+      });
+    }
+
+    const allowedFields = [
+      'recipeName',
+      'category',
+      'cuisineType',
+      'difficulty',
+      'preparationTime',
+      'ingredients',
+      'instructions',
+      'image'
+    ];
+
+    const updatedData = {};
+
+    allowedFields.forEach((field) => {
+      if (req.body[field] !== undefined) {
+        updatedData[field] = req.body[field];
+      }
+    });
+
+    if (Object.keys(updatedData).length === 0) {
+      return res.status(400).send({
+        message: 'No update data provided'
+      });
+    }
+
+    const result = await recipeCollection.updateOne(
+      {
+        _id: new ObjectId(id),
+        'author.userId': userId
+      },
+      {
+        $set: updatedData
+      }
+    );
+
+    if (result.matchedCount === 0) {
+      return res.status(404).send({
+        message: 'Recipe not found or you are not the owner'
+      });
+    }
+
+    res.send({
+      success: true,
+      message: 'Recipe updated successfully'
+    });
+
+  } catch (error) {
+    console.error('User update recipe error:', error);
+
+    res.status(500).send({
+      message: 'Failed to update recipe'
+    });
+  }
+});
+
+// CREATE a Recipe Report (User)
+app.post('/reports', async (req, res) => {
+  try {
+    const secretKey = req.headers['x-user-api-secret'];
+    const reporterId = req.headers['x-user-id'];
+    const reporterEmail = req.headers['x-user-email'];
+
+    if (
+      !process.env.USER_API_SECRET ||
+      secretKey !== process.env.USER_API_SECRET
+    ) {
+      return res.status(401).send({
+        message: 'Unauthorized request'
+      });
+    }
+
+    if (!reporterId) {
+      return res.status(401).send({
+        message: 'User ID is required'
+      });
+    }
+
+    const { recipeId, reason } = req.body;
+
+    const allowedReasons = [
+      'Spam',
+      'Offensive Content',
+      'Copyright Issue'
+    ];
+
+    if (!recipeId || !ObjectId.isValid(recipeId)) {
+      return res.status(400).send({
+        message: 'Invalid recipe ID'
+      });
+    }
+
+    if (!allowedReasons.includes(reason)) {
+      return res.status(400).send({
+        message: 'Invalid report reason'
+      });
+    }
+
+    // Check whether recipe exists
+    const recipe = await recipeCollection.findOne({
+      _id: new ObjectId(recipeId)
+    });
+
+    if (!recipe) {
+      return res.status(404).send({
+        message: 'Recipe not found'
+      });
+    }
+
+    // Check duplicate report
+    const existingReport = await reportCollection.findOne({
+      recipeId,
+      reporterId
+    });
+
+    if (existingReport) {
+      return res.status(409).send({
+        message: 'You have already reported this recipe'
+      });
+    }
+
+    const report = {
+      recipeId,
+      recipeName: recipe.recipeName || 'Untitled Recipe',
+      reporterId,
+      reporterEmail: reporterEmail || '',
+      reason,
+      status: 'pending',
+      createdAt: new Date()
+    };
+
+    const result = await reportCollection.insertOne(report);
+
+    res.status(201).send({
+      success: true,
+      message: 'Recipe reported successfully',
+      insertedId: result.insertedId
+    });
+
+  } catch (error) {
+    if (error.code === 11000) {
+      return res.status(409).send({
+        message: 'You have already reported this recipe'
+      });
+    }
+
+    console.error('Create report error:', error);
+
+    res.status(500).send({
+      message: 'Failed to submit report'
+    });
+  }
+});
+
+
+// GET all Recipe Reports (Admin)
+app.get('/admin/reports', async (req, res) => {
+  try {
+    const secretKey = req.headers['x-admin-api-secret'];
+
+    if (
+      !process.env.ADMIN_API_SECRET ||
+      secretKey !== process.env.ADMIN_API_SECRET
+    ) {
+      return res.status(401).send({
+        message: 'Unauthorized request'
+      });
+    }
+
+    const reports = await reportCollection
+      .find({})
+      .sort({ createdAt: -1 })
+      .toArray();
+
+    res.send(reports);
+
+  } catch (error) {
+    console.error('Admin reports error:', error);
+
+    res.status(500).send({
+      message: 'Failed to fetch reports'
+    });
+  }
+});
+
+
+// DISMISS a Recipe Report (Admin)
+app.patch('/admin/reports/:id/dismiss', async (req, res) => {
+  try {
+    const secretKey = req.headers['x-admin-api-secret'];
+
+    if (
+      !process.env.ADMIN_API_SECRET ||
+      secretKey !== process.env.ADMIN_API_SECRET
+    ) {
+      return res.status(401).send({
+        message: 'Unauthorized request'
+      });
+    }
+
+    const { id } = req.params;
+
+    if (!ObjectId.isValid(id)) {
+      return res.status(400).send({
+        message: 'Invalid report ID'
+      });
+    }
+
+    const result = await reportCollection.updateOne(
+      {
+        _id: new ObjectId(id),
+        status: 'pending'
+      },
+      {
+        $set: {
+          status: 'dismissed',
+          dismissedAt: new Date()
+        }
+      }
+    );
+
+    if (result.matchedCount === 0) {
+      return res.status(404).send({
+        message: 'Pending report not found'
+      });
+    }
+
+    res.send({
+      success: true,
+      message: 'Report dismissed successfully'
+    });
+
+  } catch (error) {
+    console.error('Dismiss report error:', error);
+
+    res.status(500).send({
+      message: 'Failed to dismiss report'
+    });
+  }
+});
+
+
+// REMOVE RECIPE through a Report (Admin)
+app.delete('/admin/reports/:id/remove-recipe', async (req, res) => {
+  try {
+    const secretKey = req.headers['x-admin-api-secret'];
+
+    if (
+      !process.env.ADMIN_API_SECRET ||
+      secretKey !== process.env.ADMIN_API_SECRET
+    ) {
+      return res.status(401).send({
+        message: 'Unauthorized request'
+      });
+    }
+
+    const { id } = req.params;
+
+    if (!ObjectId.isValid(id)) {
+      return res.status(400).send({
+        message: 'Invalid report ID'
+      });
+    }
+
+    const report = await reportCollection.findOne({
+      _id: new ObjectId(id),
+      status: 'pending'
+    });
+
+    if (!report) {
+      return res.status(404).send({
+        message: 'Pending report not found'
+      });
+    }
+
+    if (!ObjectId.isValid(report.recipeId)) {
+      return res.status(400).send({
+        message: 'Invalid recipe ID in report'
+      });
+    }
+
+    const deleteResult = await recipeCollection.deleteOne({
+      _id: new ObjectId(report.recipeId)
+    });
+
+    if (deleteResult.deletedCount === 0) {
+      return res.status(404).send({
+        message: 'Recipe not found'
+      });
+    }
+
+    await reportCollection.updateMany(
+      {
+        recipeId: report.recipeId,
+        status: 'pending'
+      },
+      {
+        $set: {
+          status: 'resolved',
+          action: 'recipe_removed',
+          resolvedAt: new Date()
+        }
+      }
+    );
+
+    res.send({
+      success: true,
+      message: 'Recipe removed and reports resolved successfully'
+    });
+
+  } catch (error) {
+    console.error('Remove reported recipe error:', error);
+
+    res.status(500).send({
+      message: 'Failed to remove reported recipe'
+    });
+  }
+});
+
 // SAVE a purchase
 app.post('/purchases', async (req, res) => {
   try {
@@ -427,12 +781,15 @@ if (
     const totalRecipes = await recipeCollection.countDocuments();
 
     const totalPremiumMembers = await purchaseCollection.distinct("userId");
+    const totalReports = await reportCollection.countDocuments({
+  status: 'pending'
+});
 
     res.send({
       totalUsers,
       totalRecipes,
       totalPremiumMembers: totalPremiumMembers.length,
-      totalReports: 0,
+      totalReports
     });
   } catch (error) {
     console.error("Admin overview error:", error);
@@ -528,7 +885,107 @@ app.patch('/admin/recipes/:id/feature', async (req, res) => {
   }
 });
 
+// UPDATE a recipe (Admin)
+app.patch('/admin/recipes/:id', async (req, res) => {
+  try {
+    const secretKey = req.headers['x-admin-api-secret'];
 
+    if (
+      !process.env.ADMIN_API_SECRET ||
+      secretKey !== process.env.ADMIN_API_SECRET
+    ) {
+      return res.status(401).send({
+        message: 'Unauthorized request'
+      });
+    }
+
+    const { id } = req.params;
+
+    if (!ObjectId.isValid(id)) {
+      return res.status(400).send({
+        message: 'Invalid recipe ID'
+      });
+    }
+
+    const updatedData = { ...req.body };
+    delete updatedData._id;
+
+    if (Object.keys(updatedData).length === 0) {
+      return res.status(400).send({
+        message: 'No update data provided'
+      });
+    }
+
+    const result = await recipeCollection.updateOne(
+      { _id: new ObjectId(id) },
+      { $set: updatedData }
+    );
+
+    if (result.matchedCount === 0) {
+      return res.status(404).send({
+        message: 'Recipe not found'
+      });
+    }
+
+    res.send({
+      success: true,
+      message: 'Recipe updated successfully'
+    });
+
+  } catch (error) {
+    console.error('Admin update recipe error:', error);
+
+    res.status(500).send({
+      message: 'Failed to update recipe'
+    });
+  }
+});
+
+// DELETE a recipe (Admin)
+app.delete('/admin/recipes/:id', async (req, res) => {
+  try {
+    const secretKey = req.headers['x-admin-api-secret'];
+
+    if (
+      !process.env.ADMIN_API_SECRET ||
+      secretKey !== process.env.ADMIN_API_SECRET
+    ) {
+      return res.status(401).send({
+        message: 'Unauthorized request'
+      });
+    }
+
+    const { id } = req.params;
+
+    if (!ObjectId.isValid(id)) {
+      return res.status(400).send({
+        message: 'Invalid recipe ID'
+      });
+    }
+
+    const result = await recipeCollection.deleteOne({
+      _id: new ObjectId(id)
+    });
+
+    if (result.deletedCount === 0) {
+      return res.status(404).send({
+        message: 'Recipe not found'
+      });
+    }
+
+    res.send({
+      success: true,
+      message: 'Recipe deleted successfully'
+    });
+
+  } catch (error) {
+    console.error('Admin delete recipe error:', error);
+
+    res.status(500).send({
+      message: 'Failed to delete recipe'
+    });
+  }
+});
 
 // GET all users for Admin
 app.get('/admin/users', async (req, res) => {
