@@ -185,27 +185,84 @@ app.get('/recipes/popular', async (req, res) => {
 
     // POST a recipe
     
+// ADD NEW RECIPE WITH MEMBERSHIP LIMIT
 app.post('/recipes', async (req, res) => {
   try {
+    const secretKey = req.headers['x-user-api-secret'];
+    const userId = req.headers['x-user-id'];
+
+    // Verify request
+    if (
+      !process.env.USER_API_SECRET ||
+      secretKey !== process.env.USER_API_SECRET
+    ) {
+      return res.status(401).send({
+        message: 'Unauthorized request',
+      });
+    }
+
+    // Validate user ID
+    if (!userId || !ObjectId.isValid(userId)) {
+      return res.status(400).send({
+        message: 'Invalid user information',
+      });
+    }
+
+    // Find user
+    const user = await userCollection.findOne({
+      _id: new ObjectId(userId),
+    });
+
+    if (!user) {
+      return res.status(404).send({
+        message: 'User not found',
+      });
+    }
+
+    // Check free user recipe limit
+    if (user.membership !== 'premium') {
+      const totalRecipes = await recipeCollection.countDocuments({
+        'author.userId': userId,
+      });
+
+      if (totalRecipes >= 3) {
+        return res.status(403).send({
+          message:
+            'Free membership allows only 3 recipes. Upgrade to Premium for unlimited recipes.',
+          code: 'FREE_RECIPE_LIMIT_REACHED',
+        });
+      }
+    }
+
+    // Prepare recipe
     const recipe = {
       ...req.body,
+
+      // Use verified user information
+      author: {
+        userId: userId,
+        name: user.name,
+        email: user.email,
+        image: user.image,
+      },
+
       price: 5,
       likesCount: 0,
       likedBy: [],
-      favoriteBy: []
+      favoriteBy: [],
     };
 
     const result = await recipeCollection.insertOne(recipe);
 
     res.send({
       success: true,
-      insertedId: result.insertedId
+      insertedId: result.insertedId,
     });
-
   } catch (error) {
-    console.error(error);
+    console.error('Add recipe error:', error);
+
     res.status(500).send({
-      message: 'Failed to add recipe'
+      message: 'Failed to add recipe',
     });
   }
 });
@@ -323,6 +380,52 @@ app.patch('/recipes/:id/favorite', async (req, res) => {
     console.error(error);
     res.status(500).send({
       message: 'Failed to update favorite'
+    });
+  }
+});
+
+
+// GET User Recipe Usage and Membership
+app.get('/users/:userId/recipe-limit', async (req, res) => {
+  try {
+    const { userId } = req.params;
+
+    if (!ObjectId.isValid(userId)) {
+      return res.status(400).send({
+        message: 'Invalid user ID',
+      });
+    }
+
+    const user = await userCollection.findOne({
+      _id: new ObjectId(userId),
+    });
+
+    if (!user) {
+      return res.status(404).send({
+        message: 'User not found',
+      });
+    }
+
+    const totalRecipes = await recipeCollection.countDocuments({
+      'author.userId': userId,
+    });
+
+    const isPremium = user.membership === 'premium';
+
+    res.send({
+      membership: isPremium ? 'premium' : 'free',
+      totalRecipes,
+      recipeLimit: isPremium ? null : 3,
+      remainingRecipes: isPremium
+        ? null
+        : Math.max(0, 3 - totalRecipes),
+    });
+
+  } catch (error) {
+    console.error('Recipe limit error:', error);
+
+    res.status(500).send({
+      message: 'Failed to fetch recipe usage',
     });
   }
 });
@@ -764,6 +867,100 @@ if (secretKey !== process.env.PURCHASE_SECRET_KEY) {
   }
 });
 
+
+// ACTIVATE PREMIUM MEMBERSHIP
+app.post('/membership/activate', async (req, res) => {
+  try {
+    const secretKey = req.headers['x-purchase-secret'];
+
+    if (
+      !process.env.PURCHASE_SECRET_KEY ||
+      secretKey !== process.env.PURCHASE_SECRET_KEY
+    ) {
+      return res.status(401).send({
+        message: 'Unauthorized request'
+      });
+    }
+
+    const {
+      userId,
+      sessionId,
+      amount,
+      paymentStatus,
+      transactionId
+    } = req.body;
+
+    if (
+      !userId ||
+      !ObjectId.isValid(userId) ||
+      !sessionId ||
+      !transactionId ||
+      paymentStatus !== 'paid' ||
+      Number(amount) !== 10
+    ) {
+      return res.status(400).send({
+        message: 'Invalid membership information'
+      });
+    }
+
+    // Check whether user exists
+    const user = await userCollection.findOne({
+      _id: new ObjectId(userId)
+    });
+
+    if (!user) {
+      return res.status(404).send({
+        message: 'User not found'
+      });
+    }
+
+    // Activate membership only if not already premium
+    if (user.membership !== 'premium') {
+      await userCollection.updateOne(
+        { _id: new ObjectId(userId) },
+        {
+          $set: {
+            membership: 'premium',
+            membershipStartedAt: new Date(),
+            membershipExpiresAt: null
+          }
+        }
+      );
+    }
+
+    // Save membership transaction without duplicates
+    await purchaseCollection.updateOne(
+      { sessionId },
+      {
+        $setOnInsert: {
+          userId,
+          sessionId,
+          amount: 10,
+          paymentStatus: 'paid',
+          transactionId,
+          paymentType: 'membership',
+          purchasedAt: new Date()
+        }
+      },
+      { upsert: true }
+    );
+
+    res.send({
+      success: true,
+      message: 'Premium membership activated successfully'
+    });
+
+  } catch (error) {
+    console.error('Membership activation error:', error);
+
+    res.status(500).send({
+      message: 'Failed to activate membership'
+    });
+  }
+});
+
+
+
 // Admin Dashboard Overview Statistics
 app.get('/admin/overview', async (req, res) => {
   try {
@@ -780,7 +977,9 @@ if (
     const totalUsers = await userCollection.countDocuments();
     const totalRecipes = await recipeCollection.countDocuments();
 
-    const totalPremiumMembers = await purchaseCollection.distinct("userId");
+    const totalPremiumMembers = await userCollection.countDocuments({
+  membership: "premium"
+});
     const totalReports = await reportCollection.countDocuments({
   status: 'pending'
 });
@@ -788,7 +987,7 @@ if (
     res.send({
       totalUsers,
       totalRecipes,
-      totalPremiumMembers: totalPremiumMembers.length,
+      totalPremiumMembers,
       totalReports
     });
   } catch (error) {
