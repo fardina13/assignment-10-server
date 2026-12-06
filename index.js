@@ -93,32 +93,36 @@ await reportCollection.createIndex(
     });
 
     
-    // GET favorite recipes by user ID
-app.get('/users/:userId/favorites', async (req, res) => {
-  try {
-    const { userId } = req.params;
+// GET favorite recipes by user ID
+app.get(
+  '/users/:userId/favorites',
+  authenticateUser(userCollection),
+  async (req, res) => {
+    try {
+      const { userId } = req.params;
+      const user = req.user;
 
-    if (!userId) {
-      return res.status(400).send({
-        message: 'User ID is required'
+      if (userId !== user.id) {
+        return res.status(403).send({
+          message: 'You are not allowed to access these favorites'
+        });
+      }
+
+      const recipes = await recipeCollection
+        .find({ favoriteBy: user.id })
+        .sort({ _id: -1 })
+        .toArray();
+
+      res.send(recipes);
+
+    } catch (error) {
+      console.error('Fetch favorites error:', error);
+      res.status(500).send({
+        message: 'Failed to fetch favorite recipes'
       });
     }
-
-    const recipes = await recipeCollection
-      .find({ favoriteBy: userId })
-      .sort({ _id: -1 })
-      .toArray();
-
-    res.send(recipes);
-
-  } catch (error) {
-    console.error(error);
-    res.status(500).send({
-      message: 'Failed to fetch favorite recipes'
-    });
   }
-});
-
+);
 
 
 // GET Featured Recipes
@@ -158,8 +162,6 @@ app.get('/recipes/popular', async (req, res) => {
   }
 });
 
-
-
     // GET single recipe by ID
     app.get('/recipes/:id', async (req, res) => {
       try {
@@ -190,11 +192,6 @@ app.get('/recipes/popular', async (req, res) => {
         });
       }
     });
-
-
-
-
-    
 
     
 // ADD NEW RECIPE WITH JWT AUTHENTICATION
@@ -251,122 +248,124 @@ app.post(
   }
 );
 
+    
+// LIKE a recipe
+app.patch(
+  '/recipes/:id/like',
+  authenticateUser(userCollection),
+  async (req, res) => {
+    try {
+      const { id } = req.params;
+      const userId = req.user.id;
 
-
-    // LIKE a recipe
-    app.patch('/recipes/:id/like', async (req, res) => {
-      try {
-        const { id } = req.params;
-        const { userId } = req.body;
-
-        if (!ObjectId.isValid(id)) {
-          return res.status(400).send({
-            message: 'Invalid recipe ID'
-          });
-        }
-
-        if (!userId) {
-          return res.status(400).send({
-            message: 'User ID is required'
-          });
-        }
-
-        const recipeId = new ObjectId(id);
-
-        const result = await recipeCollection.updateOne(
-          {
-            _id: recipeId,
-            likedBy: { $ne: userId }
-          },
-          {
-            $inc: { likesCount: 1 },
-            $addToSet: { likedBy: userId }
-          }
-        );
-
-        const recipe = await recipeCollection.findOne({
-          _id: recipeId
-        });
-
-        if (!recipe) {
-          return res.status(404).send({
-            message: 'Recipe not found'
-          });
-        }
-
-        res.send({
-          success: true,
-          alreadyLiked: result.modifiedCount === 0,
-          likesCount: recipe.likesCount || 0
-        });
-
-      } catch (error) {
-        console.error(error);
-        res.status(500).send({
-          message: 'Failed to like recipe'
+      if (!ObjectId.isValid(id)) {
+        return res.status(400).send({
+          message: 'Invalid recipe ID'
         });
       }
-    });
-    // FAVORITE / UNFAVORITE a recipe
-app.patch('/recipes/:id/favorite', async (req, res) => {
-  try {
-    const { id } = req.params;
-    const { userId } = req.body;
 
-    if (!ObjectId.isValid(id)) {
-      return res.status(400).send({
-        message: 'Invalid recipe ID'
+      const recipeId = new ObjectId(id);
+
+      const recipe = await recipeCollection.findOne({
+        _id: recipeId
       });
-    }
 
-    if (!userId) {
-      return res.status(400).send({
-        message: 'User ID is required'
-      });
-    }
+      if (!recipe) {
+        return res.status(404).send({
+          message: 'Recipe not found'
+        });
+      }
 
-    const recipeId = new ObjectId(id);
-
-    const recipe = await recipeCollection.findOne({
-      _id: recipeId
-    });
-
-    if (!recipe) {
-      return res.status(404).send({
-        message: 'Recipe not found'
-      });
-    }
-
-    const favoriteBy = recipe.favoriteBy || [];
-    const isFavorite = favoriteBy.includes(userId);
-
-    if (isFavorite) {
-      await recipeCollection.updateOne(
-        { _id: recipeId },
-        { $pull: { favoriteBy: userId } }
+      const result = await recipeCollection.updateOne(
+        {
+          _id: recipeId,
+          likedBy: { $ne: userId }
+        },
+        {
+          $inc: { likesCount: 1 },
+          $addToSet: { likedBy: userId }
+        }
       );
-    } else {
-      await recipeCollection.updateOne(
-        { _id: recipeId },
-        { $addToSet: { favoriteBy: userId } }
-      );
+
+      const updatedRecipe = await recipeCollection.findOne({
+        _id: recipeId
+      });
+
+      res.send({
+        success: true,
+        alreadyLiked: result.modifiedCount === 0,
+        likesCount: updatedRecipe.likesCount || 0
+      });
+
+    } catch (error) {
+      console.error('Like recipe error:', error);
+      res.status(500).send({
+        message: 'Failed to like recipe'
+      });
     }
-
-    res.send({
-      success: true,
-      isFavorite: !isFavorite,
-      message: isFavorite
-        ? 'Recipe removed from favorites'
-        : 'Recipe added to favorites'
-    });
-
-  } catch (error) {
-    console.error(error);
-    res.status(500).send({
-      message: 'Failed to update favorite'
-    });
   }
-});
+);
+
+    
+ // FAVORITE / UNFAVORITE a recipe
+app.patch(
+  '/recipes/:id/favorite',
+  authenticateUser(userCollection),
+  async (req, res) => {
+    try {
+      const { id } = req.params;
+      const userId = req.user.id;
+
+      if (!ObjectId.isValid(id)) {
+        return res.status(400).send({
+          message: 'Invalid recipe ID'
+        });
+      }
+
+      const recipeId = new ObjectId(id);
+
+      const recipe = await recipeCollection.findOne({
+        _id: recipeId
+      });
+
+      if (!recipe) {
+        return res.status(404).send({
+          message: 'Recipe not found'
+        });
+      }
+
+      const favoriteBy = recipe.favoriteBy || [];
+      const isFavorite = favoriteBy.includes(userId);
+
+      if (isFavorite) {
+        await recipeCollection.updateOne(
+          { _id: recipeId },
+          { $pull: { favoriteBy: userId } }
+        );
+      } else {
+        await recipeCollection.updateOne(
+          { _id: recipeId },
+          { $addToSet: { favoriteBy: userId } }
+        );
+      }
+
+      res.send({
+        success: true,
+        isFavorite: !isFavorite,
+        message: isFavorite
+          ? 'Recipe removed from favorites'
+          : 'Recipe added to favorites'
+      });
+
+    } catch (error) {
+      console.error('Favorite update error:', error);
+      res.status(500).send({
+        message: 'Failed to update favorite'
+      });
+    }
+  }
+);
+
 
 // GET User Recipe Usage and Membership
 app.get(
@@ -517,26 +516,10 @@ app.patch(
 
 
 // CREATE a Recipe Report (User)
-app.post('/reports', async (req, res) => {
+app.post('/reports', authenticateUser(userCollection), async (req, res) => {
   try {
-    const secretKey = req.headers['x-user-api-secret'];
-    const reporterId = req.headers['x-user-id'];
-    const reporterEmail = req.headers['x-user-email'];
-
-    if (
-      !process.env.USER_API_SECRET ||
-      secretKey !== process.env.USER_API_SECRET
-    ) {
-      return res.status(401).send({
-        message: 'Unauthorized request'
-      });
-    }
-
-    if (!reporterId) {
-      return res.status(401).send({
-        message: 'User ID is required'
-      });
-    }
+    const reporterId = req.user.id;
+    const reporterEmail = req.user.email;
 
     const { recipeId, reason } = req.body;
 
@@ -615,169 +598,150 @@ app.post('/reports', async (req, res) => {
 });
 
 
-// GET all Recipe Reports (Admin)
-app.get('/admin/reports', async (req, res) => {
-  try {
-    const secretKey = req.headers['x-admin-api-secret'];
 
-    if (
-      !process.env.ADMIN_API_SECRET ||
-      secretKey !== process.env.ADMIN_API_SECRET
-    ) {
-      return res.status(401).send({
-        message: 'Unauthorized request'
+// GET all Recipe Reports (Admin)
+app.get(
+  '/admin/reports',
+  authenticateUser(userCollection),
+  authorizeAdmin,
+  async (req, res) => {
+    try {
+      const reports = await reportCollection
+        .find({})
+        .sort({ createdAt: -1 })
+        .toArray();
+
+      res.send(reports);
+    } catch (error) {
+      console.error('Admin reports error:', error);
+
+      res.status(500).send({
+        message: 'Failed to fetch reports'
       });
     }
-
-    const reports = await reportCollection
-      .find({})
-      .sort({ createdAt: -1 })
-      .toArray();
-
-    res.send(reports);
-
-  } catch (error) {
-    console.error('Admin reports error:', error);
-
-    res.status(500).send({
-      message: 'Failed to fetch reports'
-    });
   }
-});
+);
 
 
 // DISMISS a Recipe Report (Admin)
-app.patch('/admin/reports/:id/dismiss', async (req, res) => {
-  try {
-    const secretKey = req.headers['x-admin-api-secret'];
+app.patch(
+  '/admin/reports/:id/dismiss',
+  authenticateUser(userCollection),
+  authorizeAdmin,
+  async (req, res) => {
+    try {
+      const { id } = req.params;
 
-    if (
-      !process.env.ADMIN_API_SECRET ||
-      secretKey !== process.env.ADMIN_API_SECRET
-    ) {
-      return res.status(401).send({
-        message: 'Unauthorized request'
-      });
-    }
-
-    const { id } = req.params;
-
-    if (!ObjectId.isValid(id)) {
-      return res.status(400).send({
-        message: 'Invalid report ID'
-      });
-    }
-
-    const result = await reportCollection.updateOne(
-      {
-        _id: new ObjectId(id),
-        status: 'pending'
-      },
-      {
-        $set: {
-          status: 'dismissed',
-          dismissedAt: new Date()
-        }
+      if (!ObjectId.isValid(id)) {
+        return res.status(400).send({
+          message: 'Invalid report ID'
+        });
       }
-    );
 
-    if (result.matchedCount === 0) {
-      return res.status(404).send({
-        message: 'Pending report not found'
+      const result = await reportCollection.updateOne(
+        {
+          _id: new ObjectId(id),
+          status: 'pending'
+        },
+        {
+          $set: {
+            status: 'dismissed',
+            dismissedAt: new Date()
+          }
+        }
+      );
+
+      if (result.matchedCount === 0) {
+        return res.status(404).send({
+          message: 'Pending report not found'
+        });
+      }
+
+      res.send({
+        success: true,
+        message: 'Report dismissed successfully'
+      });
+    } catch (error) {
+      console.error('Dismiss report error:', error);
+
+      res.status(500).send({
+        message: 'Failed to dismiss report'
       });
     }
-
-    res.send({
-      success: true,
-      message: 'Report dismissed successfully'
-    });
-
-  } catch (error) {
-    console.error('Dismiss report error:', error);
-
-    res.status(500).send({
-      message: 'Failed to dismiss report'
-    });
   }
-});
+);
 
 
 // REMOVE RECIPE through a Report (Admin)
-app.delete('/admin/reports/:id/remove-recipe', async (req, res) => {
-  try {
-    const secretKey = req.headers['x-admin-api-secret'];
+app.delete(
+  '/admin/reports/:id/remove-recipe',
+  authenticateUser(userCollection),
+  authorizeAdmin,
+  async (req, res) => {
+    try {
+      const { id } = req.params;
 
-    if (
-      !process.env.ADMIN_API_SECRET ||
-      secretKey !== process.env.ADMIN_API_SECRET
-    ) {
-      return res.status(401).send({
-        message: 'Unauthorized request'
-      });
-    }
-
-    const { id } = req.params;
-
-    if (!ObjectId.isValid(id)) {
-      return res.status(400).send({
-        message: 'Invalid report ID'
-      });
-    }
-
-    const report = await reportCollection.findOne({
-      _id: new ObjectId(id),
-      status: 'pending'
-    });
-
-    if (!report) {
-      return res.status(404).send({
-        message: 'Pending report not found'
-      });
-    }
-
-    if (!ObjectId.isValid(report.recipeId)) {
-      return res.status(400).send({
-        message: 'Invalid recipe ID in report'
-      });
-    }
-
-    const deleteResult = await recipeCollection.deleteOne({
-      _id: new ObjectId(report.recipeId)
-    });
-
-    if (deleteResult.deletedCount === 0) {
-      return res.status(404).send({
-        message: 'Recipe not found'
-      });
-    }
-
-    await reportCollection.updateMany(
-      {
-        recipeId: report.recipeId,
-        status: 'pending'
-      },
-      {
-        $set: {
-          status: 'resolved',
-          action: 'recipe_removed',
-          resolvedAt: new Date()
-        }
+      if (!ObjectId.isValid(id)) {
+        return res.status(400).send({
+          message: 'Invalid report ID'
+        });
       }
-    );
 
-    res.send({
-      success: true,
-      message: 'Recipe removed and reports resolved successfully'
-    });
+      const report = await reportCollection.findOne({
+        _id: new ObjectId(id),
+        status: 'pending'
+      });
 
-  } catch (error) {
-    console.error('Remove reported recipe error:', error);
+      if (!report) {
+        return res.status(404).send({
+          message: 'Pending report not found'
+        });
+      }
 
-    res.status(500).send({
-      message: 'Failed to remove reported recipe'
-    });
+      if (!ObjectId.isValid(report.recipeId)) {
+        return res.status(400).send({
+          message: 'Invalid recipe ID in report'
+        });
+      }
+
+      const deleteResult = await recipeCollection.deleteOne({
+        _id: new ObjectId(report.recipeId)
+      });
+
+      if (deleteResult.deletedCount === 0) {
+        return res.status(404).send({
+          message: 'Recipe not found'
+        });
+      }
+
+      await reportCollection.updateMany(
+        {
+          recipeId: report.recipeId,
+          status: 'pending'
+        },
+        {
+          $set: {
+            status: 'resolved',
+            action: 'recipe_removed',
+            resolvedAt: new Date()
+          }
+        }
+      );
+
+      res.send({
+        success: true,
+        message: 'Recipe removed and reports resolved successfully'
+      });
+    } catch (error) {
+      console.error('Remove reported recipe error:', error);
+
+      res.status(500).send({
+        message: 'Failed to remove recipe'
+      });
+    }
   }
-});
+);
+
 
 // SAVE a purchase
 app.post('/purchases', async (req, res) => {
@@ -935,42 +899,43 @@ app.post('/membership/activate', async (req, res) => {
 
 
 
+
 // Admin Dashboard Overview Statistics
-app.get('/admin/overview', async (req, res) => {
-  try {
-    const secretKey = req.headers["x-admin-api-secret"];
+app.get(
+  '/admin/overview',
+  authenticateUser(userCollection),
+  authorizeAdmin,
+  async (req, res) => {
+    try {
+      const totalUsers = await userCollection.countDocuments();
 
-if (
-  !process.env.ADMIN_API_SECRET ||
-  secretKey !== process.env.ADMIN_API_SECRET
-) {
-  return res.status(401).send({
-    message: "Unauthorized request",
-  });
-}
-    const totalUsers = await userCollection.countDocuments();
-    const totalRecipes = await recipeCollection.countDocuments();
+      const totalRecipes = await recipeCollection.countDocuments();
 
-    const totalPremiumMembers = await userCollection.countDocuments({
-  membership: "premium"
-});
-    const totalReports = await reportCollection.countDocuments({
-  status: 'pending'
-});
+      const totalPremiumMembers = await userCollection.countDocuments({
+        membership: "premium"
+      });
 
-    res.send({
-      totalUsers,
-      totalRecipes,
-      totalPremiumMembers,
-      totalReports
-    });
-  } catch (error) {
-    console.error("Admin overview error:", error);
-    res.status(500).send({
-      message: "Failed to load dashboard statistics"
-    });
+      const totalReports = await reportCollection.countDocuments({
+        status: "pending"
+      });
+
+      res.send({
+        totalUsers,
+        totalRecipes,
+        totalPremiumMembers,
+        totalReports
+      });
+
+    } catch (error) {
+      console.error("Admin overview error:", error);
+
+      res.status(500).send({
+        message: "Failed to load dashboard statistics"
+      });
+    }
   }
-});
+);
+
 
 
 
@@ -1366,66 +1331,68 @@ app.get('/admin/transactions', async (req, res) => {
 
 
 // GET purchased recipes by user ID
+app.get(
+  '/users/:userId/purchased',
+  authenticateUser(userCollection),
+  async (req, res) => {
+    try {
+      const { userId } = req.params;
+      const authenticatedUserId = req.user.id;
 
-app.get('/users/:userId/purchased', async (req, res) => {
-  try {
-    const { userId } = req.params;
+      if (userId !== authenticatedUserId) {
+        return res.status(403).send({
+          message: 'You are not allowed to access these purchases'
+        });
+      }
 
-    if (!userId) {
-      return res.status(400).send({
-        message: 'User ID is required'
+      // Find all purchases of the authenticated user
+      const purchases = await purchaseCollection
+        .find({ userId: authenticatedUserId })
+        .sort({ purchasedAt: -1 })
+        .toArray();
+
+      // Get valid recipe IDs
+      const recipeIds = purchases
+        .map(purchase => purchase.recipeId)
+        .filter(id => ObjectId.isValid(id))
+        .map(id => new ObjectId(id));
+
+      // Find purchased recipes
+      const recipes = await recipeCollection
+        .find({ _id: { $in: recipeIds } })
+        .toArray();
+
+      // Create a map for easy recipe lookup
+      const recipeMap = new Map(
+        recipes.map(recipe => [recipe._id.toString(), recipe])
+      );
+
+      // Combine recipe and purchase information
+      const purchasedRecipes = purchases
+        .map(purchase => {
+          const recipe = recipeMap.get(String(purchase.recipeId));
+
+          if (!recipe) return null;
+
+          return {
+            ...recipe,
+            purchaseId: purchase._id.toString(),
+            amount: purchase.amount,
+            purchasedAt: purchase.purchasedAt
+          };
+        })
+        .filter(Boolean);
+
+      res.send(purchasedRecipes);
+
+    } catch (error) {
+      console.error('Fetch purchased recipes error:', error);
+      res.status(500).send({
+        message: 'Failed to fetch purchased recipes'
       });
     }
-
-    // Find all purchases of the user
-    const purchases = await purchaseCollection
-      .find({ userId })
-      .sort({ purchasedAt: -1 })
-      .toArray();
-
-    // Get valid recipe IDs
-    const recipeIds = purchases
-      .map(purchase => purchase.recipeId)
-      .filter(id => ObjectId.isValid(id))
-      .map(id => new ObjectId(id));
-
-    // Find purchased recipes
-    const recipes = await recipeCollection
-      .find({ _id: { $in: recipeIds } })
-      .toArray();
-
-    // Create a map for easy recipe lookup
-    const recipeMap = new Map(
-      recipes.map(recipe => [recipe._id.toString(), recipe])
-    );
-
-    // Combine recipe and purchase information
-    const purchasedRecipes = purchases
-      .map(purchase => {
-        const recipe = recipeMap.get(String(purchase.recipeId));
-
-        if (!recipe) return null;
-
-        return {
-  ...recipe,
-  purchaseId: purchase._id.toString(),
-  amount: purchase.amount,
-  purchasedAt: purchase.purchasedAt
-};
-      })
-      .filter(Boolean);
-
-    res.send(purchasedRecipes);
-
-  } catch (error) {
-    console.error(error);
-    res.status(500).send({
-      message: 'Failed to fetch purchased recipes'
-    });
   }
-});
-
-
+);
 
     
 // DELETE a recipe with JWT authentication
