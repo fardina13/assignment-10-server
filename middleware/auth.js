@@ -19,10 +19,20 @@ const authenticateUser = (userCollection) => {
       const { jwtVerify, createRemoteJWKSet } = await import('jose');
 
       if (!JWKS) {
-        JWKS = createRemoteJWKSet(
-          new URL(`${process.env.BETTER_AUTH_URL}/api/auth/jwks`)
-        );
-      }
+  const authUrl = process.env.BETTER_AUTH_URL;
+
+  console.log("BETTER_AUTH_URL:", authUrl);
+
+  if (!authUrl) {
+    throw new Error("BETTER_AUTH_URL is missing");
+  }
+
+  const jwksUrl = new URL("/api/auth/jwks", authUrl);
+
+  console.log("JWKS URL:", jwksUrl.toString());
+
+  JWKS = createRemoteJWKSet(jwksUrl);
+}
 
       const { payload } = await jwtVerify(token, JWKS, {
         issuer: process.env.BETTER_AUTH_URL,

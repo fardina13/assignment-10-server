@@ -1015,7 +1015,6 @@ app.patch(
   }
 );
 
-
 // UPDATE a recipe (Admin)
 app.patch(
   '/admin/recipes/:id',
@@ -1065,7 +1064,6 @@ app.patch(
   }
 );
 
-
 // DELETE a recipe (Admin)
 app.delete(
   '/admin/recipes/:id',
@@ -1105,8 +1103,6 @@ app.delete(
   }
 );
 
-
-
 // GET all users for Admin
 app.get(
   '/admin/users',
@@ -1141,7 +1137,6 @@ app.get(
     }
   }
 );
-
 
 // Block a user
 app.patch(
@@ -1183,7 +1178,6 @@ app.patch(
   }
 );
 
-
 // Unblock a user
 app.patch(
   '/admin/users/:id/unblock',
@@ -1223,8 +1217,6 @@ app.patch(
     }
   }
 );
-
-
 
 
 // GET all transactions for Admin
@@ -1289,7 +1281,6 @@ app.get(
     }
   }
 );
-
 
 
 // GET purchased recipes by user ID
