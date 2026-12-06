@@ -1,6 +1,11 @@
 const express = require('express');
 const cors = require('cors');
 const { MongoClient, ObjectId } = require('mongodb');
+const {
+  authenticateUser,
+  authorizeAdmin,
+} = require('./middleware/auth');
+
 require('dotenv').config();
 
 const app = express();
@@ -20,6 +25,14 @@ async function connectToMongoDB() {
     const purchaseCollection = database.collection("purchases");
     const userCollection = database.collection("user");
     const reportCollection = database.collection("recipeReports");
+    // Test JWT Authentication
+app.get('/auth-test', authenticateUser(userCollection), (req, res) => {
+  res.send({
+    success: true,
+    message: 'JWT authentication successful',
+    user: req.user,
+  });
+});
 
 // Prevent duplicate reports from the same user
 await reportCollection.createIndex(
@@ -183,89 +196,60 @@ app.get('/recipes/popular', async (req, res) => {
 
     
 
-    // POST a recipe
     
-// ADD NEW RECIPE WITH MEMBERSHIP LIMIT
-app.post('/recipes', async (req, res) => {
-  try {
-    const secretKey = req.headers['x-user-api-secret'];
-    const userId = req.headers['x-user-id'];
+// ADD NEW RECIPE WITH JWT AUTHENTICATION
+app.post(
+  '/recipes',
+  authenticateUser(userCollection),
+  async (req, res) => {
+    try {
+      const user = req.user;
 
-    // Verify request
-    if (
-      !process.env.USER_API_SECRET ||
-      secretKey !== process.env.USER_API_SECRET
-    ) {
-      return res.status(401).send({
-        message: 'Unauthorized request',
-      });
-    }
-
-    // Validate user ID
-    if (!userId || !ObjectId.isValid(userId)) {
-      return res.status(400).send({
-        message: 'Invalid user information',
-      });
-    }
-
-    // Find user
-    const user = await userCollection.findOne({
-      _id: new ObjectId(userId),
-    });
-
-    if (!user) {
-      return res.status(404).send({
-        message: 'User not found',
-      });
-    }
-
-    // Check free user recipe limit
-    if (user.membership !== 'premium') {
-      const totalRecipes = await recipeCollection.countDocuments({
-        'author.userId': userId,
-      });
-
-      if (totalRecipes >= 3) {
-        return res.status(403).send({
-          message:
-            'Free membership allows only 3 recipes. Upgrade to Premium for unlimited recipes.',
-          code: 'FREE_RECIPE_LIMIT_REACHED',
+      // Check free user recipe limit
+      if (user.membership !== 'premium') {
+        const totalRecipes = await recipeCollection.countDocuments({
+          'author.userId': user.id,
         });
+
+        if (totalRecipes >= 3) {
+          return res.status(403).send({
+            message:
+              'Free membership allows only 3 recipes. Upgrade to Premium for unlimited recipes.',
+            code: 'FREE_RECIPE_LIMIT_REACHED',
+          });
+        }
       }
+
+      // Prepare recipe using verified user information
+      const recipe = {
+        ...req.body,
+        author: {
+          userId: user.id,
+          name: user.name,
+          email: user.email,
+          image: user.image || '',
+        },
+        price: 5,
+        likesCount: 0,
+        likedBy: [],
+        favoriteBy: [],
+      };
+
+      const result = await recipeCollection.insertOne(recipe);
+
+      res.send({
+        success: true,
+        insertedId: result.insertedId,
+      });
+    } catch (error) {
+      console.error('Add recipe error:', error);
+
+      res.status(500).send({
+        message: 'Failed to add recipe',
+      });
     }
-
-    // Prepare recipe
-    const recipe = {
-      ...req.body,
-
-      // Use verified user information
-      author: {
-        userId: userId,
-        name: user.name,
-        email: user.email,
-        image: user.image,
-      },
-
-      price: 5,
-      likesCount: 0,
-      likedBy: [],
-      favoriteBy: [],
-    };
-
-    const result = await recipeCollection.insertOne(recipe);
-
-    res.send({
-      success: true,
-      insertedId: result.insertedId,
-    });
-  } catch (error) {
-    console.error('Add recipe error:', error);
-
-    res.status(500).send({
-      message: 'Failed to add recipe',
-    });
   }
-});
+);
 
 
 
@@ -384,163 +368,153 @@ app.patch('/recipes/:id/favorite', async (req, res) => {
   }
 });
 
-
 // GET User Recipe Usage and Membership
-app.get('/users/:userId/recipe-limit', async (req, res) => {
-  try {
-    const { userId } = req.params;
+app.get(
+  '/users/:userId/recipe-limit',
+  authenticateUser(userCollection),
+  async (req, res) => {
+    try {
+      const { userId } = req.params;
+      const authenticatedUser = req.user;
 
-    if (!ObjectId.isValid(userId)) {
-      return res.status(400).send({
-        message: 'Invalid user ID',
+      // Verify requested user matches logged-in user
+      if (userId !== authenticatedUser.id) {
+        return res.status(403).send({
+          message: 'You are not allowed to access this information',
+        });
+      }
+
+      const totalRecipes = await recipeCollection.countDocuments({
+        'author.userId': authenticatedUser.id,
+      });
+
+      const isPremium = authenticatedUser.membership === 'premium';
+
+      res.send({
+        membership: isPremium ? 'premium' : 'free',
+        totalRecipes,
+        recipeLimit: isPremium ? null : 3,
+        remainingRecipes: isPremium
+          ? null
+          : Math.max(0, 3 - totalRecipes),
+      });
+
+    } catch (error) {
+      console.error('Recipe limit error:', error);
+
+      res.status(500).send({
+        message: 'Failed to fetch recipe usage',
       });
     }
-
-    const user = await userCollection.findOne({
-      _id: new ObjectId(userId),
-    });
-
-    if (!user) {
-      return res.status(404).send({
-        message: 'User not found',
-      });
-    }
-
-    const totalRecipes = await recipeCollection.countDocuments({
-      'author.userId': userId,
-    });
-
-    const isPremium = user.membership === 'premium';
-
-    res.send({
-      membership: isPremium ? 'premium' : 'free',
-      totalRecipes,
-      recipeLimit: isPremium ? null : 3,
-      remainingRecipes: isPremium
-        ? null
-        : Math.max(0, 3 - totalRecipes),
-    });
-
-  } catch (error) {
-    console.error('Recipe limit error:', error);
-
-    res.status(500).send({
-      message: 'Failed to fetch recipe usage',
-    });
   }
-});
+);
 
 
 // GET recipes by author ID
-app.get('/users/:userId/recipes', async (req, res) => {
-  try {
-    const { userId } = req.params;
+app.get(
+  '/users/:userId/recipes',
+  authenticateUser(userCollection),
+  async (req, res) => {
+    try {
+      const { userId } = req.params;
 
-    if (!userId) {
-      return res.status(400).send({
-        message: 'User ID is required'
-      });
-    }
-
-    const recipes = await recipeCollection
-      .find({ 'author.userId': userId })
-      .sort({ _id: -1 })
-      .toArray();
-
-    res.send(recipes);
-
-  } catch (error) {
-    console.error(error);
-    res.status(500).send({
-      message: 'Failed to fetch user recipes'
-    });
-  }
-});
-
-
-// UPDATE a recipe (Recipe Owner)
-app.patch('/users/recipes/:id', async (req, res) => {
-  try {
-    const secretKey = req.headers['x-user-api-secret'];
-    const userId = req.headers['x-user-id'];
-
-    if (
-      !process.env.USER_API_SECRET ||
-      secretKey !== process.env.USER_API_SECRET
-    ) {
-      return res.status(401).send({
-        message: 'Unauthorized request'
-      });
-    }
-
-    if (!userId) {
-      return res.status(401).send({
-        message: 'User ID is required'
-      });
-    }
-
-    const { id } = req.params;
-
-    if (!ObjectId.isValid(id)) {
-      return res.status(400).send({
-        message: 'Invalid recipe ID'
-      });
-    }
-
-    const allowedFields = [
-      'recipeName',
-      'category',
-      'cuisineType',
-      'difficulty',
-      'preparationTime',
-      'ingredients',
-      'instructions',
-      'image'
-    ];
-
-    const updatedData = {};
-
-    allowedFields.forEach((field) => {
-      if (req.body[field] !== undefined) {
-        updatedData[field] = req.body[field];
+      // Verify requested user matches logged-in user
+      if (userId !== req.user.id) {
+        return res.status(403).send({
+          message: 'You are not allowed to access these recipes',
+        });
       }
-    });
 
-    if (Object.keys(updatedData).length === 0) {
-      return res.status(400).send({
-        message: 'No update data provided'
+      const recipes = await recipeCollection
+        .find({ 'author.userId': req.user.id })
+        .sort({ _id: -1 })
+        .toArray();
+
+      res.send(recipes);
+
+    } catch (error) {
+      console.error('User recipes error:', error);
+
+      res.status(500).send({
+        message: 'Failed to fetch user recipes',
       });
     }
-
-    const result = await recipeCollection.updateOne(
-      {
-        _id: new ObjectId(id),
-        'author.userId': userId
-      },
-      {
-        $set: updatedData
-      }
-    );
-
-    if (result.matchedCount === 0) {
-      return res.status(404).send({
-        message: 'Recipe not found or you are not the owner'
-      });
-    }
-
-    res.send({
-      success: true,
-      message: 'Recipe updated successfully'
-    });
-
-  } catch (error) {
-    console.error('User update recipe error:', error);
-
-    res.status(500).send({
-      message: 'Failed to update recipe'
-    });
   }
-});
+);
+
+
+
+// UPDATE a recipe (Recipe Owner) with JWT Authentication
+app.patch(
+  '/users/recipes/:id',
+  authenticateUser(userCollection),
+  async (req, res) => {
+    try {
+      const user = req.user;
+      const { id } = req.params;
+
+      if (!ObjectId.isValid(id)) {
+        return res.status(400).send({
+          message: 'Invalid recipe ID',
+        });
+      }
+
+      const allowedFields = [
+        'recipeName',
+        'category',
+        'cuisineType',
+        'difficulty',
+        'preparationTime',
+        'ingredients',
+        'instructions',
+        'image',
+      ];
+
+      const updatedData = {};
+
+      allowedFields.forEach((field) => {
+        if (req.body[field] !== undefined) {
+          updatedData[field] = req.body[field];
+        }
+      });
+
+      if (Object.keys(updatedData).length === 0) {
+        return res.status(400).send({
+          message: 'No update data provided',
+        });
+      }
+
+      const result = await recipeCollection.updateOne(
+        {
+          _id: new ObjectId(id),
+          'author.userId': user.id,
+        },
+        {
+          $set: updatedData,
+        }
+      );
+
+      if (result.matchedCount === 0) {
+        return res.status(404).send({
+          message: 'Recipe not found or you are not the owner',
+        });
+      }
+
+      res.send({
+        success: true,
+        message: 'Recipe updated successfully',
+      });
+
+    } catch (error) {
+      console.error('User update recipe error:', error);
+
+      res.status(500).send({
+        message: 'Failed to update recipe',
+      });
+    }
+  }
+);
+
 
 // CREATE a Recipe Report (User)
 app.post('/reports', async (req, res) => {
@@ -1453,39 +1427,66 @@ app.get('/users/:userId/purchased', async (req, res) => {
 
 
 
-    // DELETE a recipe
-    app.delete('/recipes/:id', async (req, res) => {
-      try {
-        const { id } = req.params;
+    
+// DELETE a recipe with JWT authentication
+app.delete(
+  '/recipes/:id',
+  authenticateUser(userCollection),
+  async (req, res) => {
+    try {
+      const { id } = req.params;
+      const user = req.user;
 
-        if (!ObjectId.isValid(id)) {
-          return res.status(400).send({
-            message: 'Invalid recipe ID'
-          });
-        }
-
-        const result = await recipeCollection.deleteOne({
-          _id: new ObjectId(id)
-        });
-
-        if (result.deletedCount === 0) {
-          return res.status(404).send({
-            message: 'Recipe not found'
-          });
-        }
-
-        res.send({
-          success: true,
-          message: 'Recipe deleted successfully'
-        });
-
-      } catch (error) {
-        console.error(error);
-        res.status(500).send({
-          message: 'Failed to delete recipe'
+      if (!ObjectId.isValid(id)) {
+        return res.status(400).send({
+          message: 'Invalid recipe ID',
         });
       }
-    });
+
+      // Find recipe
+      const recipe = await recipeCollection.findOne({
+        _id: new ObjectId(id),
+      });
+
+      if (!recipe) {
+        return res.status(404).send({
+          message: 'Recipe not found',
+        });
+      }
+
+      // Check recipe ownership
+      if (recipe.author?.userId !== user.id) {
+        return res.status(403).send({
+          message: 'You are not allowed to delete this recipe',
+        });
+      }
+
+      const result = await recipeCollection.deleteOne({
+        _id: new ObjectId(id),
+        'author.userId': user.id,
+      });
+
+      if (result.deletedCount === 0) {
+        return res.status(404).send({
+          message: 'Recipe not found',
+        });
+      }
+
+      res.send({
+        success: true,
+        message: 'Recipe deleted successfully',
+      });
+
+    } catch (error) {
+      console.error('Delete recipe error:', error);
+
+      res.status(500).send({
+        message: 'Failed to delete recipe',
+      });
+    }
+  }
+);
+
 
 
   } catch (err) {
