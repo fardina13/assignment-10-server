@@ -939,395 +939,357 @@ app.get(
 
 
 
-    // GET all recipes for Admin
-    app.get('/admin/recipes', async (req, res) => {
-      try {
-        const secretKey = req.headers['x-admin-api-secret'];
+    
+// GET all recipes for Admin
+app.get(
+  '/admin/recipes',
+  authenticateUser(userCollection),
+  authorizeAdmin,
+  async (req, res) => {
+    try {
+      const recipes = await recipeCollection
+        .find({})
+        .sort({ _id: -1 })
+        .toArray();
 
-        if (
-          !process.env.ADMIN_API_SECRET ||
-          secretKey !== process.env.ADMIN_API_SECRET
-        ) {
-          return res.status(401).send({
-            message: 'Unauthorized request'
-          });
-        }
+      res.send(recipes);
+    } catch (error) {
+      console.error('Admin recipes error:', error);
 
-        const recipes = await recipeCollection
-          .find({})
-          .sort({ _id: -1 })
-          .toArray();
+      res.status(500).send({
+        message: 'Failed to fetch recipes'
+      });
+    }
+  }
+);
 
-        res.send(recipes);
 
-      } catch (error) {
-        console.error('Admin recipes error:', error);
+// FEATURE / UNFEATURE RECIPE (Admin)
+app.patch(
+  '/admin/recipes/:id/feature',
+  authenticateUser(userCollection),
+  authorizeAdmin,
+  async (req, res) => {
+    try {
+      const { id } = req.params;
+      const { isFeatured } = req.body;
 
-        res.status(500).send({
-          message: 'Failed to fetch recipes'
+      if (!ObjectId.isValid(id)) {
+        return res.status(400).send({
+          message: 'Invalid recipe ID'
         });
       }
-    });
 
-
-
- // FEATURE / UNFEATURE RECIPE (Admin)
-app.patch('/admin/recipes/:id/feature', async (req, res) => {
-  try {
-    const secretKey = req.headers['x-admin-api-secret'];
-
-    if (
-      !process.env.ADMIN_API_SECRET ||
-      secretKey !== process.env.ADMIN_API_SECRET
-    ) {
-      return res.status(401).send({
-        message: 'Unauthorized request'
-      });
-    }
-
-    const { id } = req.params;
-    const { isFeatured } = req.body;
-
-    if (typeof isFeatured !== 'boolean') {
-      return res.status(400).send({
-        message: 'Invalid featured status'
-      });
-    }
-
-    const result = await recipeCollection.updateOne(
-      { _id: new ObjectId(id) },
-      {
-        $set: { isFeatured }
+      if (typeof isFeatured !== 'boolean') {
+        return res.status(400).send({
+          message: 'Invalid featured status'
+        });
       }
-    );
 
-    if (result.matchedCount === 0) {
-      return res.status(404).send({
-        message: 'Recipe not found'
+      const result = await recipeCollection.updateOne(
+        { _id: new ObjectId(id) },
+        {
+          $set: { isFeatured }
+        }
+      );
+
+      if (result.matchedCount === 0) {
+        return res.status(404).send({
+          message: 'Recipe not found'
+        });
+      }
+
+      res.send({
+        success: true,
+        message: isFeatured
+          ? 'Recipe featured successfully'
+          : 'Recipe unfeatured successfully'
+      });
+    } catch (error) {
+      console.error('Feature recipe error:', error);
+
+      res.status(500).send({
+        message: 'Failed to update recipe'
       });
     }
-
-    res.send({
-      success: true,
-      message: isFeatured
-        ? 'Recipe featured successfully'
-        : 'Recipe unfeatured successfully'
-    });
-
-  } catch (error) {
-    console.error('Feature recipe error:', error);
-
-    res.status(500).send({
-      message: 'Failed to update recipe'
-    });
   }
-});
+);
+
 
 // UPDATE a recipe (Admin)
-app.patch('/admin/recipes/:id', async (req, res) => {
-  try {
-    const secretKey = req.headers['x-admin-api-secret'];
+app.patch(
+  '/admin/recipes/:id',
+  authenticateUser(userCollection),
+  authorizeAdmin,
+  async (req, res) => {
+    try {
+      const { id } = req.params;
 
-    if (
-      !process.env.ADMIN_API_SECRET ||
-      secretKey !== process.env.ADMIN_API_SECRET
-    ) {
-      return res.status(401).send({
-        message: 'Unauthorized request'
+      if (!ObjectId.isValid(id)) {
+        return res.status(400).send({
+          message: 'Invalid recipe ID'
+        });
+      }
+
+      const updatedData = { ...req.body };
+      delete updatedData._id;
+
+      if (Object.keys(updatedData).length === 0) {
+        return res.status(400).send({
+          message: 'No update data provided'
+        });
+      }
+
+      const result = await recipeCollection.updateOne(
+        { _id: new ObjectId(id) },
+        { $set: updatedData }
+      );
+
+      if (result.matchedCount === 0) {
+        return res.status(404).send({
+          message: 'Recipe not found'
+        });
+      }
+
+      res.send({
+        success: true,
+        message: 'Recipe updated successfully'
+      });
+    } catch (error) {
+      console.error('Admin update recipe error:', error);
+
+      res.status(500).send({
+        message: 'Failed to update recipe'
       });
     }
-
-    const { id } = req.params;
-
-    if (!ObjectId.isValid(id)) {
-      return res.status(400).send({
-        message: 'Invalid recipe ID'
-      });
-    }
-
-    const updatedData = { ...req.body };
-    delete updatedData._id;
-
-    if (Object.keys(updatedData).length === 0) {
-      return res.status(400).send({
-        message: 'No update data provided'
-      });
-    }
-
-    const result = await recipeCollection.updateOne(
-      { _id: new ObjectId(id) },
-      { $set: updatedData }
-    );
-
-    if (result.matchedCount === 0) {
-      return res.status(404).send({
-        message: 'Recipe not found'
-      });
-    }
-
-    res.send({
-      success: true,
-      message: 'Recipe updated successfully'
-    });
-
-  } catch (error) {
-    console.error('Admin update recipe error:', error);
-
-    res.status(500).send({
-      message: 'Failed to update recipe'
-    });
   }
-});
+);
+
 
 // DELETE a recipe (Admin)
-app.delete('/admin/recipes/:id', async (req, res) => {
-  try {
-    const secretKey = req.headers['x-admin-api-secret'];
+app.delete(
+  '/admin/recipes/:id',
+  authenticateUser(userCollection),
+  authorizeAdmin,
+  async (req, res) => {
+    try {
+      const { id } = req.params;
 
-    if (
-      !process.env.ADMIN_API_SECRET ||
-      secretKey !== process.env.ADMIN_API_SECRET
-    ) {
-      return res.status(401).send({
-        message: 'Unauthorized request'
+      if (!ObjectId.isValid(id)) {
+        return res.status(400).send({
+          message: 'Invalid recipe ID'
+        });
+      }
+
+      const result = await recipeCollection.deleteOne({
+        _id: new ObjectId(id)
+      });
+
+      if (result.deletedCount === 0) {
+        return res.status(404).send({
+          message: 'Recipe not found'
+        });
+      }
+
+      res.send({
+        success: true,
+        message: 'Recipe deleted successfully'
+      });
+    } catch (error) {
+      console.error('Admin delete recipe error:', error);
+
+      res.status(500).send({
+        message: 'Failed to delete recipe'
       });
     }
-
-    const { id } = req.params;
-
-    if (!ObjectId.isValid(id)) {
-      return res.status(400).send({
-        message: 'Invalid recipe ID'
-      });
-    }
-
-    const result = await recipeCollection.deleteOne({
-      _id: new ObjectId(id)
-    });
-
-    if (result.deletedCount === 0) {
-      return res.status(404).send({
-        message: 'Recipe not found'
-      });
-    }
-
-    res.send({
-      success: true,
-      message: 'Recipe deleted successfully'
-    });
-
-  } catch (error) {
-    console.error('Admin delete recipe error:', error);
-
-    res.status(500).send({
-      message: 'Failed to delete recipe'
-    });
   }
-});
+);
+
+
 
 // GET all users for Admin
-app.get('/admin/users', async (req, res) => {
-  try {
-    const secretKey = req.headers['x-admin-api-secret'];
+app.get(
+  '/admin/users',
+  authenticateUser(userCollection),
+  authorizeAdmin,
+  async (req, res) => {
+    try {
+      const users = await userCollection
+        .find(
+          {},
+          {
+            projection: {
+              name: 1,
+              email: 1,
+              image: 1,
+              role: 1,
+              createdAt: 1,
+              banned: 1,
+            },
+          }
+        )
+        .sort({ createdAt: -1 })
+        .toArray();
 
-    if (
-      !process.env.ADMIN_API_SECRET ||
-      secretKey !== process.env.ADMIN_API_SECRET
-    ) {
-      return res.status(401).send({
-        message: 'Unauthorized request'
+      res.send(users);
+    } catch (error) {
+      console.error('Admin users error:', error);
+
+      res.status(500).send({
+        message: 'Failed to fetch users',
       });
     }
-
-    const users = await userCollection
-      .find(
-        {},
-        {
-          projection: {
-            name: 1,
-            email: 1,
-            image: 1,
-            role: 1,
-            createdAt: 1,
-            banned: 1,
-          }
-        }
-      )
-      .sort({ createdAt: -1 })
-      .toArray();
-
-    res.send(users);
-
-  } catch (error) {
-    console.error('Admin users error:', error);
-
-    res.status(500).send({
-      message: 'Failed to fetch users'
-    });
   }
-});
+);
 
 
 // Block a user
-app.patch('/admin/users/:id/block', async (req, res) => {
-  try {
-    const secretKey = req.headers['x-admin-api-secret'];
+app.patch(
+  '/admin/users/:id/block',
+  authenticateUser(userCollection),
+  authorizeAdmin,
+  async (req, res) => {
+    try {
+      const { id } = req.params;
 
-    if (
-      !process.env.ADMIN_API_SECRET ||
-      secretKey !== process.env.ADMIN_API_SECRET
-    ) {
-      return res.status(401).send({
-        message: 'Unauthorized request'
+      if (!ObjectId.isValid(id)) {
+        return res.status(400).send({
+          message: 'Invalid user ID',
+        });
+      }
+
+      const result = await userCollection.updateOne(
+        { _id: new ObjectId(id), role: { $ne: 'admin' } },
+        { $set: { banned: true } }
+      );
+
+      if (result.matchedCount === 0) {
+        return res.status(404).send({
+          message: 'User not found or cannot be blocked',
+        });
+      }
+
+      res.send({
+        success: true,
+        message: 'User blocked successfully',
+      });
+    } catch (error) {
+      console.error('Block user error:', error);
+
+      res.status(500).send({
+        message: 'Failed to block user',
       });
     }
-
-    const { id } = req.params;
-
-    if (!ObjectId.isValid(id)) {
-      return res.status(400).send({
-        message: 'Invalid user ID'
-      });
-    }
-
-    const result = await userCollection.updateOne(
-      { _id: new ObjectId(id), role: { $ne: 'admin' } },
-      { $set: { banned: true } }
-    );
-
-    if (result.matchedCount === 0) {
-      return res.status(404).send({
-        message: 'User not found or cannot be blocked'
-      });
-    }
-
-    res.send({
-      success: true,
-      message: 'User blocked successfully'
-    });
-  } catch (error) {
-    console.error('Block user error:', error);
-    res.status(500).send({
-      message: 'Failed to block user'
-    });
   }
-});
+);
 
 
 // Unblock a user
-app.patch('/admin/users/:id/unblock', async (req, res) => {
-  try {
-    const secretKey = req.headers['x-admin-api-secret'];
+app.patch(
+  '/admin/users/:id/unblock',
+  authenticateUser(userCollection),
+  authorizeAdmin,
+  async (req, res) => {
+    try {
+      const { id } = req.params;
 
-    if (
-      !process.env.ADMIN_API_SECRET ||
-      secretKey !== process.env.ADMIN_API_SECRET
-    ) {
-      return res.status(401).send({
-        message: 'Unauthorized request'
+      if (!ObjectId.isValid(id)) {
+        return res.status(400).send({
+          message: 'Invalid user ID',
+        });
+      }
+
+      const result = await userCollection.updateOne(
+        { _id: new ObjectId(id), role: { $ne: 'admin' } },
+        { $set: { banned: false } }
+      );
+
+      if (result.matchedCount === 0) {
+        return res.status(404).send({
+          message: 'User not found or cannot be unblocked',
+        });
+      }
+
+      res.send({
+        success: true,
+        message: 'User unblocked successfully',
+      });
+    } catch (error) {
+      console.error('Unblock user error:', error);
+
+      res.status(500).send({
+        message: 'Failed to unblock user',
       });
     }
-
-    const { id } = req.params;
-
-    if (!ObjectId.isValid(id)) {
-      return res.status(400).send({
-        message: 'Invalid user ID'
-      });
-    }
-
-    const result = await userCollection.updateOne(
-      { _id: new ObjectId(id), role: { $ne: 'admin' } },
-      { $set: { banned: false } }
-    );
-
-    if (result.matchedCount === 0) {
-      return res.status(404).send({
-        message: 'User not found or cannot be unblocked'
-      });
-    }
-
-    res.send({
-      success: true,
-      message: 'User unblocked successfully'
-    });
-  } catch (error) {
-    console.error('Unblock user error:', error);
-    res.status(500).send({
-      message: 'Failed to unblock user'
-    });
   }
-});
+);
+
+
 
 
 // GET all transactions for Admin
-app.get('/admin/transactions', async (req, res) => {
-  try {
-    const secretKey = req.headers['x-admin-api-secret'];
+app.get(
+  '/admin/transactions',
+  authenticateUser(userCollection),
+  authorizeAdmin,
+  async (req, res) => {
+    try {
+      // Get all purchases
+      const purchases = await purchaseCollection
+        .find({})
+        .sort({ purchasedAt: -1 })
+        .toArray();
 
-    if (
-      !process.env.ADMIN_API_SECRET ||
-      secretKey !== process.env.ADMIN_API_SECRET
-    ) {
-      return res.status(401).send({
-        message: 'Unauthorized request'
+      // Get unique user IDs
+      const userIds = [
+        ...new Set(purchases.map(purchase => purchase.userId))
+      ];
+
+      // Find users from user collection
+      const validUserIds = userIds
+        .filter(id => ObjectId.isValid(id))
+        .map(id => new ObjectId(id));
+
+      const users = await userCollection
+        .find({ _id: { $in: validUserIds } })
+        .toArray();
+
+      // Create user lookup map
+      const userMap = new Map(
+        users.map(user => [
+          user._id.toString(),
+          {
+            name: user.name || 'Unknown User',
+            email: user.email || 'No email'
+          }
+        ])
+      );
+
+      // Combine transaction and user information
+      const transactions = purchases.map(purchase => ({
+        _id: purchase._id,
+        user: userMap.get(purchase.userId) || {
+          name: 'Unknown User',
+          email: 'No email'
+        },
+        amount: purchase.amount,
+        date: purchase.purchasedAt,
+        paymentStatus: purchase.paymentStatus || 'Unknown',
+        transactionId: purchase.transactionId || 'N/A'
+      }));
+
+      res.send(transactions);
+
+    } catch (error) {
+      console.error('Admin transactions error:', error);
+
+      res.status(500).send({
+        message: 'Failed to fetch transactions'
       });
     }
-
-    // Get all purchases
-    const purchases = await purchaseCollection
-      .find({})
-      .sort({ purchasedAt: -1 })
-      .toArray();
-
-    // Get unique user IDs
-    const userIds = [
-      ...new Set(purchases.map(purchase => purchase.userId))
-    ];
-
-    // Find users from user collection
-    const validUserIds = userIds
-      .filter(id => ObjectId.isValid(id))
-      .map(id => new ObjectId(id));
-
-    const users = await userCollection
-      .find({ _id: { $in: validUserIds } })
-      .toArray();
-
-    // Create user lookup map
-    const userMap = new Map(
-      users.map(user => [
-        user._id.toString(),
-        {
-          name: user.name || 'Unknown User',
-          email: user.email || 'No email'
-        }
-      ])
-    );
-
-    // Combine transaction and user information
-    const transactions = purchases.map(purchase => ({
-      _id: purchase._id,
-      user: userMap.get(purchase.userId) || {
-        name: 'Unknown User',
-        email: 'No email'
-      },
-      amount: purchase.amount,
-      date: purchase.purchasedAt,
-      paymentStatus: purchase.paymentStatus || 'Unknown',
-      transactionId: purchase.transactionId || 'N/A'
-    }));
-
-    res.send(transactions);
-
-  } catch (error) {
-    console.error('Admin transactions error:', error);
-
-    res.status(500).send({
-      message: 'Failed to fetch transactions'
-    });
   }
-});
+);
+
 
 
 // GET purchased recipes by user ID
